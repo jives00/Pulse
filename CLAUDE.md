@@ -95,6 +95,8 @@ USDA_API_KEY        (optional, food database)
 WG_EMAIL            (optional, WeightGurus account email — enables hourly weight sync)
 WG_PASSWORD         (optional, WeightGurus account password)
 WG_USER_ID          (optional, defaults to 1)
+IMPORT_TOKEN        (optional, min 24 chars — enables POST /api/import/recipes for the HelloFresh userscript)
+IMPORT_USER_ID      (optional, defaults to 1)
 ```
 
 ## Documentation Index

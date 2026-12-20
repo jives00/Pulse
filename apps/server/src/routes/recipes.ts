@@ -20,7 +20,7 @@ async function ownsRecipe(recipeId: number, userId: number): Promise<boolean> {
   return rows.length > 0;
 }
 
-async function upsertRecipeIngredients(
+export async function upsertRecipeIngredients(
   conn: PoolConnection,
   recipeId: number,
   ingredients: { name: string; quantity: string; unit: string }[]
@@ -51,7 +51,7 @@ async function upsertRecipeIngredients(
   }
 }
 
-async function upsertRecipeSteps(conn: PoolConnection, recipeId: number, steps: string[]) {
+export async function upsertRecipeSteps(conn: PoolConnection, recipeId: number, steps: string[]) {
   await conn.query('DELETE FROM recipe_steps WHERE recipe_id = ?', [recipeId]);
   for (let i = 0; i < steps.length; i++) {
     await conn.query(
@@ -949,7 +949,7 @@ export async function upsertRecipeNutritionLog(
   );
 }
 
-async function setTags(conn: PoolConnection, recipeId: number, tagNames: string[]) {
+export async function setTags(conn: PoolConnection, recipeId: number, tagNames: string[]) {
   await conn.query('DELETE FROM recipe_tags WHERE recipe_id = ?', [recipeId]);
   for (const rawName of tagNames) {
     const name = String(rawName).trim().slice(0, 50);

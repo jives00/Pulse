@@ -24,6 +24,9 @@ const envSchema = z.object({
   WG_EMAIL:    z.string().optional(),
   WG_PASSWORD: z.string().optional(),
   WG_USER_ID:  z.coerce.number().default(1),
+  // HelloFresh import (userscript/bookmarklet). Endpoint is disabled unless IMPORT_TOKEN is set.
+  IMPORT_TOKEN:   z.string().min(24).optional(),
+  IMPORT_USER_ID: z.coerce.number().default(1),
   // Server
   PORT:        z.coerce.number().default(3000),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),

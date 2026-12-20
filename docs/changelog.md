@@ -4,6 +4,11 @@ Tracking changes since April 19, 2026 @ 8:39 PM.
 
 ---
 
+## December 19, 2026
+
+### Backend
+- **HelloFresh recipe import** — new `POST /api/import/recipes` takes `{ recipes: [{ name, url }] }` from the Greasemonkey script in `tools/hellofresh/`. Authenticated with a bearer `IMPORT_TOKEN` (env; endpoint is off when unset) and acts as `IMPORT_USER_ID` (default 1). Recipes already in Pulse are skipped (HelloFresh recipe id in `source`, else normalized name); new ones are scraped, saved with photo, and returned with per-item status. The page-scraping logic in `scrape.ts` is now the reusable `scrapeRecipePage()`
+
 ## October 23, 2026
 
 ### Backend

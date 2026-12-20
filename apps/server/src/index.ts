@@ -38,9 +38,14 @@ import nutritionSchedulesRoutes     from './routes/nutrition-schedules';
 import goalsV2Routes               from './routes/goals-v2';
 import nutritionTargetsRoutes      from './routes/nutrition-targets';
 import preferencesRoutes           from './routes/preferences';
+import importRoutes                from './routes/import';
 
 const app = express();
 app.set('trust proxy', 1);
+
+// Token-authenticated import endpoint, called from hellofresh.com by a userscript/bookmarklet.
+// No cookies are involved, so any origin is allowed; mounted before the restricted CORS below.
+app.use('/api/import', cors({ origin: true }), importRoutes);
 
 app.use(cors({
   origin: (origin, cb) => {

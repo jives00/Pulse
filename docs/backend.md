@@ -28,6 +28,7 @@ DELETE /api/auth/data?scope=recipes|history|workouts|goals|links
                        PUT  /api/recipes/:id/barcode      set/upsert barcode (409 on conflict)
                        DELETE /api/recipes/:id/barcode    remove barcode
                        POST /api/recipes/from-barcode     create prepackaged recipe from barcode scan (looks up OFacts, falls back to AI macro estimate)
+/api/import/recipes    POST { recipes: [{name?, url?}] } — HelloFresh import. Bearer IMPORT_TOKEN (env), acts as IMPORT_USER_ID. Skips recipes already saved (HelloFresh id in `source`, else name), scrapes + saves the rest; returns per-item status
 /api/tags/*
 /api/links/*
 /api/foods/*           USDA food search + custom foods

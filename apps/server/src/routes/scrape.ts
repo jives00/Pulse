@@ -408,6 +408,81 @@ router.post('/parse-text', async (req: Request, res: Response) => {
   }
 });
 
+export class ScrapeError extends Error {}
+
+/** Fetch a (non-YouTube) recipe page and extract it into Pulse's recipe shape. Throws ScrapeError for user-facing failures. */
+export async function scrapeRecipePage(url: string, typeHint?: string): Promise<any> {
+  const response = await fetch(url, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+  });
+  const html = await response.text();
+  // Detect bot-protection pages before attempting extraction
+  const cfStrings = [
+    'Enable JavaScript and cookies to continue',
+    'cf-browser-verification',
+    'Just a moment...',
+    'Checking if the site connection is secure',
+    'DDoS protection by Cloudflare',
+    'Attention Required! | Cloudflare',
+    'Please turn JavaScript on and reload the page',
+  ];
+  if (cfStrings.some(s => html.includes(s))) {
+    throw new ScrapeError('This site uses bot protection and cannot be scraped automatically. Copy and paste the recipe text instead.');
+  }
+
+  // Try JSON-LD first — most recipe sites include this and it's perfectly structured
+  const jsonLd = extractJsonLd(html);
+  if (jsonLd) {
+    const recipe = parseJsonLd(jsonLd, url);
+    const extractedTags: string[] = recipe.extracted_tags ?? [];
+    delete recipe.extracted_tags;
+    await estimateNutrition(recipe);
+    try {
+      recipe.suggested_tags = extractedTags.length
+        ? extractedTags
+        : await suggestTags(recipe, recipe.ingredients.map((i: any) => i.name));
+    } catch {
+      recipe.suggested_tags = [];
+    }
+    return recipe;
+  }
+
+  // Fallback: send page text to AI
+  const $ = cheerio.load(html);
+  $('script, style, nav, footer, aside, header, [role="banner"], [role="navigation"], [role="complementary"]').remove();
+  // Prefer focused content areas over the full body to reduce token count
+  const main = $('main, article').first();
+  const text = (main.length ? main : $('body')).text().replace(/\s+/g, ' ').trim().slice(0, 15000);
+
+  if (text.length < 200) {
+    throw new ScrapeError('No readable content found on this page. The site may require JavaScript to load content. Try copying and pasting the recipe text instead.');
+  }
+
+  const userMessage = typeHint
+    ? `Extract the recipe from this page. The type is: ${typeHint}. IMPORTANT: preserve each ingredient's unit EXACTLY as written — do NOT convert or normalize units.\n\nPage content:\n${text}`
+    : `Extract the recipe from this page. Determine whether it is a cocktail/drink or food recipe and set the type field accordingly. IMPORTANT: preserve each ingredient's unit EXACTLY as written — do NOT convert or normalize units.\n\nPage content:\n${text}`;
+
+  const recipeData = await runWithTools({ model: 'sonnet', prompt: userMessage, tool: extractRecipeTool });
+  const recipe = recipeData as any;
+  recipe.source = recipe.source || url;
+  if (recipe.name) recipe.name = recipe.name.replace(/^(the\s+)?(best(\s+ever)?|ultimate|perfect|easiest|most\s+amazing|famous|favorite|favourite|homemade)\s+/i, '').replace(/^my\s+(best|favorite|favourite|homemade|easy|quick)\s+/i, '').trim();
+  recipe.ingredients = titleCaseIngredients(recipe.ingredients ?? []);
+
+  // If AI couldn't find a recipe (JS-rendered page or missing content), tell the user to paste manually
+  if ((!recipe.name || recipe.name === 'UNKNOWN') && (!recipe.ingredients?.length) && (!recipe.steps?.length)) {
+    throw new ScrapeError('No recipe found on this page. The site may require JavaScript to load content. Try copying and pasting the recipe text instead.');
+  }
+
+  await estimateNutrition(recipe);
+  try {
+    recipe.suggested_tags = await suggestTags(recipe, recipe.ingredients?.map((i: any) => i.name) ?? []);
+  } catch {
+    recipe.suggested_tags = [];
+  }
+
+  return recipe;
+}
+
 // POST /api/recipes/scrape
 router.post('/', async (req: Request, res: Response) => {
   try {
@@ -458,79 +533,12 @@ router.post('/', async (req: Request, res: Response) => {
       return;
     }
 
-    const response = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
-    });
-    const html = await response.text();
-    // Detect bot-protection pages before attempting extraction
-    const cfStrings = [
-      'Enable JavaScript and cookies to continue',
-      'cf-browser-verification',
-      'Just a moment...',
-      'Checking if the site connection is secure',
-      'DDoS protection by Cloudflare',
-      'Attention Required! | Cloudflare',
-      'Please turn JavaScript on and reload the page',
-    ];
-    if (cfStrings.some(s => html.includes(s))) {
-      res.status(422).json({ error: 'This site uses bot protection and cannot be scraped automatically. Copy and paste the recipe text instead.' });
-      return;
-    }
-
-    // Try JSON-LD first — most recipe sites include this and it's perfectly structured
-    const jsonLd = extractJsonLd(html);
-    if (jsonLd) {
-      const recipe = parseJsonLd(jsonLd, url);
-      const extractedTags: string[] = recipe.extracted_tags ?? [];
-      delete recipe.extracted_tags;
-      await estimateNutrition(recipe);
-      try {
-        recipe.suggested_tags = extractedTags.length
-          ? extractedTags
-          : await suggestTags(recipe, recipe.ingredients.map((i: any) => i.name));
-      } catch {
-        recipe.suggested_tags = [];
-      }
-      res.json(recipe);
-      return;
-    }
-
-    // Fallback: send page text to AI
-    const $ = cheerio.load(html);
-    $('script, style, nav, footer, aside, header, [role="banner"], [role="navigation"], [role="complementary"]').remove();
-    // Prefer focused content areas over the full body to reduce token count
-    const main = $('main, article').first();
-    const text = (main.length ? main : $('body')).text().replace(/\s+/g, ' ').trim().slice(0, 15000);
-
-    if (text.length < 200) {
-      res.status(422).json({ error: 'No readable content found on this page. The site may require JavaScript to load content. Try copying and pasting the recipe text instead.' });
-      return;
-    }
-
-    const userMessage = typeHint
-      ? `Extract the recipe from this page. The type is: ${typeHint}. IMPORTANT: preserve each ingredient's unit EXACTLY as written — do NOT convert or normalize units.\n\nPage content:\n${text}`
-      : `Extract the recipe from this page. Determine whether it is a cocktail/drink or food recipe and set the type field accordingly. IMPORTANT: preserve each ingredient's unit EXACTLY as written — do NOT convert or normalize units.\n\nPage content:\n${text}`;
-
-    const recipeData = await runWithTools({ model: 'sonnet', prompt: userMessage, tool: extractRecipeTool });
-    const recipe = recipeData as any;
-    recipe.source = recipe.source || url;
-    if (recipe.name) recipe.name = recipe.name.replace(/^(the\s+)?(best(\s+ever)?|ultimate|perfect|easiest|most\s+amazing|famous|favorite|favourite|homemade)\s+/i, '').replace(/^my\s+(best|favorite|favourite|homemade|easy|quick)\s+/i, '').trim();
-    recipe.ingredients = titleCaseIngredients(recipe.ingredients ?? []);
-
-    // If AI couldn't find a recipe (JS-rendered page or missing content), tell the user to paste manually
-    if ((!recipe.name || recipe.name === 'UNKNOWN') && (!recipe.ingredients?.length) && (!recipe.steps?.length)) {
-      res.status(422).json({ error: 'No recipe found on this page. The site may require JavaScript to load content. Try copying and pasting the recipe text instead.' });
-      return;
-    }
-
-    await estimateNutrition(recipe);
     try {
-      recipe.suggested_tags = await suggestTags(recipe, recipe.ingredients?.map((i: any) => i.name) ?? []);
-    } catch {
-      recipe.suggested_tags = [];
+      res.json(await scrapeRecipePage(url, typeHint));
+    } catch (err) {
+      if (err instanceof ScrapeError) { res.status(422).json({ error: err.message }); return; }
+      throw err;
     }
-
-    res.json(recipe);
   } catch (err) {
     console.error('Scrape error:', err);
     res.status(500).json({ error: 'Failed to scrape or parse recipe' });
