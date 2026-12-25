@@ -44,8 +44,8 @@ const app = express();
 app.set('trust proxy', 1);
 
 // Token-authenticated import endpoint, called from hellofresh.com by a userscript/bookmarklet.
-// No cookies are involved, so any origin is allowed; mounted before the restricted CORS below.
-app.use('/api/import', cors({ origin: true }), importRoutes);
+// No cookies are involved, so any origin is allowed. Mounted before the restricted CORS and the global JSON parser below, so it parses its own body.
+app.use('/api/import', cors({ origin: true }), express.json({ limit: '1mb' }), importRoutes);
 
 app.use(cors({
   origin: (origin, cb) => {

@@ -14,21 +14,19 @@
  * Setup: click the "Pulse" button on a HelloFresh page, then "Settings", and enter your Pulse URL
  * (e.g. https://pulse.example.com) and the server's IMPORT_TOKEN. Both are stored by Greasemonkey.
  *
- * How recipes are found (HelloFresh shows meals in a popup with no URL of its own):
- *   1. /recipes/... links in the page,
- *   2. recipe objects in the JSON the page itself loads (a hook injected into the page records them),
- *   3. __NEXT_DATA__ embedded in the page.
- * "Debug" shows exactly what was found, so the matching can be tuned if HelloFresh changes its markup.
+ * How meals are found:
+ *   - Upcoming weeks: the menu page marks your picks with "1 in your box". The script finds those cards and matches
+ *     each title against the recipes in the week's menu data (loaded by the page itself; a small hook injected
+ *     into the page records that JSON), which gives each recipe's URL.
+ *   - Delivered weeks: the "past deliveries" data lists the three meals of each week.
+ * "Debug" shows what was found, so the matching can be tuned if HelloFresh changes its markup.
  */
 (function () {
   'use strict';
   const ID_RE = /[0-9a-f]{24}/i;
   const found = new Map(); // key -> { name, url, source }
   const responses = []; // one entry per JSON response: { path, items: [{name,url}] }
-  // Only these HelloFresh responses hold meals you actually ordered. The others (menus, menu) are the whole catalog.
-  const ORDER_PATHS = [/\/customers\/me\/orders/, /\/my-deliveries\/past-deliveries/];
   const BATCH = 10;
-  const SHAPE_PATHS = [...ORDER_PATHS, /\/my-deliveries\/menu/, /product_options/, /customers\/me\/subscriptions/];
 
   // ISO week string (YYYY-Www) for a date like 2026-12-28 or 2026-12-28T10:00:00Z.
   function isoWeekOf(str) {
@@ -54,21 +52,48 @@
     return fallback;
   }
 
-  const ID_ONLY = /^[0-9a-f]{24}$/i;
-  function noteId(v, week) {
-    if (currentGroup && typeof v === 'string' && ID_ONLY.test(v)) currentGroup.ids.push({ id: v.toLowerCase(), week: week || null });
-  }
+  // The menu page marks your meals with "1 in your box" on each card. Find those cards and match
+  // each card's title to a recipe in this week's menu data, which gives us the recipe URL.
+  const norm = (t) => String(t || '').toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
+  function domPicks(viewWeek) {
+    const byName = new Map(); // normalized name -> [{ name, url }]
+    const add = (name, url) => {
+      const k = norm(name);
+      if (!k || !url) return;
+      const list = byName.get(k) || [];
+      if (!list.some((c) => c.url === url)) list.push({ name, url });
+      byName.set(k, list);
+    };
+    // Prefer recipes from the menu response for the viewed week; fall back to anything seen on the page.
+    responses.filter((r) => /my-deliveries\/menu/.test(r.path)).forEach((r) =>
+      r.items.forEach((i) => { if (!viewWeek || !i.week || i.week === viewWeek) add(i.name, i.url); }));
+    if (!byName.size) found.forEach((c) => add(c.name, c.url));
 
-  // Compact description of a JSON value's structure (keys and types; dates/weeks shown) for Debug.
-  function describe(node, d) {
-    if (node === null) return 'null';
-    if (Array.isArray(node)) return d > 5 ? '[…]' : `[${node.length ? describe(node[0], d + 1) : ''}]x${node.length}`;
-    if (typeof node === 'object') {
-      if (d > 5) return '{…}';
-      return '{' + Object.keys(node).map(k => k + ':' + describe(node[k], d + 1)).join(', ') + '}';
-    }
-    if (typeof node === 'string') return /^\d{4}-(W\d{2}|\d{2}-\d{2})/.test(node) ? node.slice(0, 10) : ID_ONLY.test(node) ? 'id' : 'str';
-    return typeof node;
+    const boxNodes = [];
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (w.nextNode()) if (/\bin your box\b/i.test(w.currentNode.nodeValue)) boxNodes.push(w.currentNode);
+
+    const picks = [];
+    const unresolved = [];
+    const seen = new Set();
+    boxNodes.forEach((node) => {
+      let el = node.parentElement;
+      for (let i = 0; i < 10 && el; i++, el = el.parentElement) {
+        const inner = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let hit = null;
+        while (inner.nextNode()) {
+          const k = norm(inner.currentNode.nodeValue);
+          if (k.length > 5 && byName.has(k)) { hit = k; break; }
+        }
+        if (hit) {
+          if (!seen.has(hit)) { seen.add(hit); picks.push({ name: byName.get(hit)[0].name, url: byName.get(hit)[0].url, candidates: byName.get(hit).length, cards: 1 }); }
+          else picks.find((p) => norm(p.name) === hit).cards++;
+          return;
+        }
+      }
+      unresolved.push(((node.parentElement && node.parentElement.closest('li,article,section,div') || node.parentElement || {}).innerText || '').replace(/\s+/g, ' ').slice(0, 120));
+    });
+    return { picks, unresolved, boxCount: boxNodes.length, menuNames: byName.size };
   }
 
   function slugify(name) {
@@ -89,7 +114,7 @@
   // Walk any JSON value and collect objects that look like a HelloFresh recipe.
   function walk(node, source, depth, week) {
     if (!node || typeof node !== 'object' || depth > 12) return;
-    if (Array.isArray(node)) { node.forEach(n => (typeof n === 'string' ? noteId(n, week) : walk(n, source, depth + 1, week))); return; }
+    if (Array.isArray(node)) { node.forEach(n => walk(n, source, depth + 1, week)); return; }
     week = weekOf(node) || week;
     const id = typeof node.id === 'string' && ID_RE.test(node.id) ? node.id.match(ID_RE)[0] : null;
     const name = typeof node.name === 'string' ? node.name : null;
@@ -102,7 +127,7 @@
       // Recipe-shaped but no URL fields: build one; HelloFresh resolves recipes by the trailing id.
       addCandidate(name, `https://www.hellofresh.com/recipes/${slugify(name)}-${id}`, source + ':built', week);
     }
-    for (const k of Object.keys(node)) { if (typeof node[k] === 'string') noteId(node[k], week); else walk(node[k], source, depth + 1, week); }
+    for (const k of Object.keys(node)) walk(node[k], source, depth + 1, week);
   }
 
   // Hook fetch/XHR in the page's own context and forward JSON responses to this script.
@@ -130,10 +155,9 @@
   hook.remove();
   window.addEventListener('message', (ev) => {
     if (ev.source === window && ev.data && ev.data.__pulseHF) {
-      currentGroup = { path: String(ev.data.path || '?'), items: [], ids: [], shape: null };
+      currentGroup = { path: String(ev.data.path || '?'), items: [] };
       walk(ev.data.data, 'network', 0, null);
-      if (SHAPE_PATHS.some(re => re.test(currentGroup.path))) currentGroup.shape = describe(ev.data.data, 0).slice(0, 1500);
-      if (currentGroup.items.length || currentGroup.ids.length) responses.push(currentGroup);
+      if (currentGroup.items.length) responses.push(currentGroup);
       currentGroup = null;
     }
   });
@@ -201,31 +225,21 @@
         scanDom();
         const viewWeek = new URLSearchParams(location.search).get('week');
         const picked = new Map();
-        let skippedOtherWeeks = 0;
-        const take = (key, name, recipeUrl) => { if (key && !picked.has(key)) picked.set(key, { name, url: recipeUrl }); };
-        responses.filter(r => ORDER_PATHS.some(re => re.test(r.path))).forEach(r => {
-          // Meals named directly in the response (e.g. past deliveries).
-          if (/past-deliveries/.test(r.path)) r.items.forEach(i => {
-            if (viewWeek && i.week !== viewWeek) { skippedOtherWeeks++; return; }
-            const m = i.url && i.url.match(ID_RE);
-            take(m ? m[0].toLowerCase() : (i.name || '').toLowerCase(), i.name, i.url);
-          });
-          // Meals referenced only by id (e.g. orders): look the id up in the menu data the page loaded.
-          r.ids.forEach(ref => {
-            const hit = found.get(ref.id);
-            if (!hit || !hit.url) return;
-            if (viewWeek && ref.week !== viewWeek) { skippedOtherWeeks++; return; }
-            take(ref.id, hit.name, hit.url);
-          });
-        });
+        const take = (name, recipeUrl) => {
+          const m = recipeUrl && recipeUrl.match(ID_RE);
+          const key = m ? m[0].toLowerCase() : norm(name);
+          if (key && !picked.has(key)) picked.set(key, { name, url: recipeUrl });
+        };
+        // 1) Meals marked "in your box" on this page (upcoming weeks).
+        domPicks(viewWeek).picks.forEach((p) => take(p.name, p.url));
+        // 2) Delivered meals for this exact week, from past deliveries.
+        if (viewWeek) responses.filter((r) => /past-deliveries/.test(r.path)).forEach((r) =>
+          r.items.forEach((i) => { if (i.week === viewWeek) take(i.name, i.url); }));
         const recipes = [...picked.values()];
         if (!recipes.length) {
-          out.textContent = viewWeek
-            ? `No ordered meals found for ${viewWeek} (${skippedOtherWeeks} from other weeks ignored). If this week has meals, click Debug and send me the output.`
-            : 'Your orders were not loaded by this page yet. Reload the deliveries page, wait a few seconds, then try again.';
+          out.textContent = `No meals marked "in your box" found on this page${viewWeek ? ' for ' + viewWeek : ''}. Let the page finish loading and try again, or click Debug.`;
           return;
         }
-        if (!viewWeek && !confirm(`No week in the page address, so this will send ${recipes.length} meals from your whole order history. Continue?`)) return;
         const total = { added: 0, exists: 0, needs_url: 0, error: 0 };
         const notes = [];
         try {
@@ -249,20 +263,15 @@
         debugOpen = true;
         copyBtn.style.display = '';
         scanDom();
-        const small = responses.filter(r => r.items.length <= 15 || ORDER_PATHS.some(re => re.test(r.path)));
-        const lines = [`${found.size} unique recipes found in ${responses.length} responses.`, 'Responses by size (path: count):'];
-        responses.slice().sort((x, y) => x.items.length - y.items.length).forEach(r => lines.push(`  ${r.path}: ${r.items.length}`));
-        lines.push('', 'Order responses and small responses (<=15 recipes):');
-        lines.splice(1, 0, `Viewing week: ${new URLSearchParams(location.search).get('week') || '(none)'}`);
-        responses.filter(r => ORDER_PATHS.some(re => re.test(r.path))).forEach(r => {
-          const resolved = r.ids.filter(x => found.get(x.id) && found.get(x.id).url);
-          lines.push('', `ORDER DATA ${r.path}: ${r.ids.length} ids, ${resolved.length} match menu recipes`);
-          resolved.forEach(x => lines.push(`   - [${x.week || 'no week'}] ${found.get(x.id).name}`));
-          if (r.shape) lines.push(`   shape: ${r.shape}`);
-        });
-        lines.push('', 'SHAPES (field names only):');
-        responses.filter(r => r.shape).forEach(r => lines.push(`${r.path}\n   ${r.shape}`));
-        small.forEach(r => lines.push(`${r.path}\n` + r.items.map(i => `   - [${i.week || 'no week'}] ${i.name || '?'}`).join('\n')));
+        const viewWeek = new URLSearchParams(location.search).get('week');
+        const d = domPicks(viewWeek);
+        const lines = [`${found.size} unique recipes found in ${responses.length} responses.`, `Viewing week: ${viewWeek || '(none)'}`, '',
+          `PICKS FROM PAGE ("in your box" cards: ${d.boxCount}, menu names known: ${d.menuNames}):`];
+        d.picks.forEach((p) => lines.push(`   - ${p.name}${p.cards > 1 ? ` (on ${p.cards} cards)` : ''}${p.candidates > 1 ? ` (${p.candidates} candidates, using the first)` : ''}\n       ${p.url}`));
+        d.unresolved.forEach((u) => lines.push(`   ? could not match a recipe name near: ${u}`));
+        lines.push('', 'DELIVERED MEALS FOR THIS WEEK (past deliveries):');
+        responses.filter((r) => /past-deliveries/.test(r.path)).forEach((r) =>
+          r.items.filter((i) => viewWeek && i.week === viewWeek).forEach((i) => lines.push(`   - ${i.name}`)));
         out.textContent = lines.join('\n');
       }),
       copyBtn,
