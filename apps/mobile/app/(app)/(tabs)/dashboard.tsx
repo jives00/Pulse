@@ -557,11 +557,13 @@ export default function DashboardV4Screen() {
   });
   const weekCalories = weekDays.reduce((s, d) => s + (foodByDate[d]?.calories ?? 0), 0);
   const weekProtein  = weekDays.reduce((s, d) => s + (foodByDate[d]?.protein ?? 0), 0);
+  const weekFat      = weekDays.reduce((s, d) => s + (foodByDate[d]?.entries ?? []).reduce((e, en) => e + en.fatG, 0), 0);
   const weekWaterOz  = waterWeekHistory.filter((d) => d.date >= currentWeekStart && d.date <= todayStr).reduce((s, d) => s + d.totalOz, 0);
   // Weekly targets are set explicitly where the user has them; otherwise the daily goal x 7.
   const nGoals       = nutritionSummary?.nutrition.goals;
   const weekCalGoal  = nGoals?.weeklyCalories ?? (caloriesGoal ? caloriesGoal * 7 : null);
   const weekProtGoal = nGoals?.weeklyProteinG ?? (proteinGoal  ? proteinGoal  * 7 : null);
+  const weekFatGoal  = nGoals?.weeklyFatG ?? (fatGoal ? fatGoal * 7 : null);
   const weekWaterGoalOz = nGoals?.weeklyWaterGoalOz ?? (nGoals?.waterGoalOz ? nGoals.waterGoalOz * 7 : null);
   // Water reads in 8 oz glasses everywhere else in the app, so the weekly card matches.
   const weekWaterGlasses = weekWaterOz / GLASS_OZ;
@@ -725,6 +727,7 @@ export default function DashboardV4Screen() {
       const items = [
         (weekCalGoal ?? 0) > 0   ? { label: 'Calories', val: weekCalories,  goal: weekCalGoal!,       direction: 'ceiling' as const, fmtv: weekCalories.toLocaleString(),              fmtg: `${weekCalGoal!.toLocaleString()} kcal` }      : null,
         (weekProtGoal ?? 0) > 0  ? { label: 'Protein',  val: weekProtein,   goal: weekProtGoal!,      direction: 'floor'   as const, fmtv: `${Math.round(weekProtein)}g`,               fmtg: `${Math.round(weekProtGoal!)}g` }              : null,
+        (weekFatGoal ?? 0) > 0   ? { label: 'Fat',      val: weekFat,       goal: weekFatGoal!,       direction: 'ceiling' as const, fmtv: `${Math.round(weekFat)}g`,                   fmtg: `${Math.round(weekFatGoal!)}g` }               : null,
         (weekWaterGoalGlasses ?? 0) > 0 ? { label: 'Water', val: weekWaterGlasses, goal: weekWaterGoalGlasses!, direction: 'floor' as const, fmtv: weekWaterGlasses.toFixed(1),  fmtg: `${weekWaterGoalGlasses!} glasses` }           : null,
         weekWorkoutGoal          ? { label: 'Workouts', val: weekWorkouts,  goal: weekWorkoutGoal,    direction: 'floor'   as const, fmtv: String(weekWorkouts),                        fmtg: `of ${weekWorkoutGoal}` }                      : null,
         volGoal > 0              ? { label: 'Volume',   val: weekVolumeLbs, goal: volGoal,            direction: 'floor'   as const, fmtv: Math.round(weekVolumeLbs).toLocaleString(),  fmtg: `${Math.round(volGoal).toLocaleString()} lb` } : null,

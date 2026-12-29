@@ -547,11 +547,13 @@ function ThisWeek({ summary, newGoals, workouts, thisWeekBucket, foodLogHistory,
   const inWeek = (d: { date: string }) => d.date >= weekStart && d.date <= today;
   const weekCal = foodLogHistory.filter(inWeek).reduce((s, d) => s + d.calories, 0);
   const weekProt = foodLogHistory.filter(inWeek).reduce((s, d) => s + d.protein, 0);
+  const weekFat = foodLogHistory.filter(inWeek).reduce((s, d) => s + d.entries.reduce((e, en) => e + en.fatG, 0), 0);
   const weekWaterOz = waterWeekHistory.filter(inWeek).reduce((s, d) => s + d.totalOz, 0);
   const g = summary?.nutrition.goals;
   // Weekly targets are set explicitly where the user has them; otherwise the daily goal × 7.
   const calGoal = g?.weeklyCalories ?? (g?.calories ? g.calories * 7 : 0);
   const protGoal = g?.weeklyProteinG ?? (g?.proteinG ? g.proteinG * 7 : 0);
+  const fatGoal = g?.weeklyFatG ?? (g?.fatG ? g.fatG * 7 : 0);
   const waterGoalOz = g?.weeklyWaterGoalOz ?? (g?.waterGoalOz ? g.waterGoalOz * 7 : 0);
   // Water reads in 8 oz glasses everywhere else in the app, so the weekly card matches.
   const waterGlasses = weekWaterOz / GLASS_OZ;
@@ -562,6 +564,7 @@ function ThisWeek({ summary, newGoals, workouts, thisWeekBucket, foodLogHistory,
   const items = [
     calGoal    > 0 && { label: 'Calories', val: weekCal,                  goal: calGoal,     direction: 'ceiling' as const, fmtv: fmt(weekCal),                 fmtg: `${fmt(calGoal)} kcal` },
     protGoal   > 0 && { label: 'Protein',  val: weekProt,                 goal: protGoal,    direction: 'floor'   as const, fmtv: `${Math.round(weekProt)}g`,   fmtg: `${Math.round(protGoal)}g` },
+    fatGoal    > 0 && { label: 'Fat',      val: weekFat,                  goal: fatGoal,     direction: 'ceiling' as const, fmtv: `${Math.round(weekFat)}g`,    fmtg: `${Math.round(fatGoal)}g` },
     waterGoalGlasses > 0 && { label: 'Water', val: waterGlasses,         goal: waterGoalGlasses, direction: 'floor' as const, fmtv: waterGlasses.toFixed(1), fmtg: `${waterGoalGlasses} glasses` },
     workoutGoal> 0 && { label: 'Workouts', val: workoutActual,            goal: workoutGoal, direction: 'floor'   as const, fmtv: String(workoutActual),        fmtg: `of ${workoutGoal}` },
     volGoal    > 0 && { label: 'Volume',   val: thisWeekBucket.volumeLbs, goal: volGoal,     direction: 'floor'   as const, fmtv: fmt(thisWeekBucket.volumeLbs), fmtg: `${fmt(volGoal)} lb` },
