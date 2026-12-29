@@ -4,6 +4,14 @@ Tracking changes since April 19, 2026 @ 8:39 PM.
 
 ---
 
+## December 28, 2026
+
+### Frontend – Web
+- **Fat row on Weekly goal progress** — weekly fat intake vs. the weekly fat target (or daily goal × 7), shown as a limit that turns red when exceeded; hidden when no fat goal is set `485c641`
+
+### Frontend – Mobile
+- **Fat row on Weekly goal progress** — same Fat limit row on the dashboard card `485c641`
+
 ## December 19, 2026
 
 ### Backend
