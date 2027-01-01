@@ -4,6 +4,11 @@ Tracking changes since April 19, 2026 @ 8:39 PM.
 
 ---
 
+## January 1, 2027
+
+### Frontend – Web
+- **Fix surprise login page at home** — an expired (7-day) token now triggers a passwordless session renewal on trusted networks instead of logging out
+
 ## December 28, 2026
 
 ### Frontend – Web
